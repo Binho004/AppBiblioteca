@@ -2,10 +2,11 @@ import React, { useState, useEffect, createContext, useContext } from 'react';
 import { View, Text, TextInput, Button, FlatList, StyleSheet, TouchableOpacity, Alert } from 'react-native';
 import { NavigationContainer } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 
-// --- 1. CONTEXTO E PERSISTÊNCIA ---
+// --- 1. CONTEXTO E BACK-END ---
 const LibraryContext = createContext();
+
+const API_URL = 'http://192.168.18.4:3000/livros'; 
 
 const LibraryProvider = ({ children }) => {
   const [books, setBooks] = useState([]);
@@ -14,60 +15,58 @@ const LibraryProvider = ({ children }) => {
     loadBooks();
   }, []);
 
+  // Busca os livros do servidor Node
   const loadBooks = async () => {
     try {
-      const storedBooks = await AsyncStorage.getItem('@books');
-      if (storedBooks) {
-        const parsed = JSON.parse(storedBooks);
-        if (Array.isArray(parsed)) {
-          const safeBooks = parsed.map(b => ({
-            ...b,
-            disponivel: b.disponivel === true || b.disponivel === 'true'
-          }));
-          setBooks(safeBooks);
-        }
-      }
+      const response = await fetch(API_URL);
+      const data = await response.json();
+      setBooks(data);
     } catch (e) {
-      console.error("Erro ao carregar livros", e);
+      console.error("Erro ao carregar do servidor. Verifique o IP e se o Node está rodando.", e);
     }
   };
 
-  const saveBooks = async (newBooks) => {
+  // Envia um novo livro para o servidor
+  const addBook = async (book) => {
     try {
-      await AsyncStorage.setItem('@books', JSON.stringify(newBooks));
-      setBooks(newBooks);
+      const response = await fetch(API_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(book)
+      });
+      const newBook = await response.json();
+      setBooks([...books, newBook]);
     } catch (e) {
-      console.error("Erro ao salvar livros", e);
+      Alert.alert("Erro", "Não foi possível conectar ao servidor.");
     }
   };
 
-  const addBook = (book) => {
-    const newBooks = [...books, { ...book, id: Date.now().toString() }];
-    saveBooks(newBooks);
-  };
-
-  const editBook = (updatedBook) => {
-    const newBooks = books.map(b => b.id === updatedBook.id ? updatedBook : b);
-    saveBooks(newBooks);
-  };
-
-  const deleteBook = (id) => {
-    const newBooks = books.filter(b => b.id !== id);
-    saveBooks(newBooks);
-  };
-
-  const clearAllData = async () => {
+  // Atualiza um livro no servidor
+  const editBook = async (updatedBook) => {
     try {
-      await AsyncStorage.removeItem('@books');
-      setBooks([]);
-      Alert.alert("Sucesso", "Banco de dados zerado com sucesso!");
+      await fetch(`${API_URL}/${updatedBook.id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(updatedBook)
+      });
+      setBooks(books.map(b => b.id === updatedBook.id ? updatedBook : b));
     } catch (e) {
-      console.error("Erro ao limpar dados", e);
+      console.error("Erro ao editar livro", e);
+    }
+  };
+
+  // Deleta um livro no servidor
+  const deleteBook = async (id) => {
+    try {
+      await fetch(`${API_URL}/${id}`, { method: 'DELETE' });
+      setBooks(books.filter(b => b.id !== id));
+    } catch (e) {
+      console.error("Erro ao deletar livro", e);
     }
   };
 
   return (
-    <LibraryContext.Provider value={{ books, addBook, editBook, deleteBook, clearAllData }}>
+    <LibraryContext.Provider value={{ books, addBook, editBook, deleteBook }}>
       {children}
     </LibraryContext.Provider>
   );
@@ -77,7 +76,7 @@ const LibraryProvider = ({ children }) => {
 
 // Tela de Listagem
 const HomeScreen = ({ navigation }) => {
-  const { books, deleteBook, clearAllData } = useContext(LibraryContext);
+  const { books, deleteBook } = useContext(LibraryContext);
   const [filterAvailable, setFilterAvailable] = useState(false);
 
   const displayedBooks = filterAvailable ? books.filter(b => b.disponivel) : books;
@@ -106,11 +105,6 @@ const HomeScreen = ({ navigation }) => {
 
   return (
     <View style={styles.container}>
-      {/* Você pode apagar este botão de emergência depois se quiser deixar o app mais bonito para a entrega */}
-      <TouchableOpacity style={styles.emergencyBtn} onPress={clearAllData}>
-        <Text style={{ color: 'white', fontWeight: 'bold', textAlign: 'center' }}>LIMPAR BANCO DE DADOS (Zerar)</Text>
-      </TouchableOpacity>
-
       <View style={styles.filterContainer}>
         <Text style={{ fontSize: 16 }}>Filtrar Disponíveis?</Text>
         <TouchableOpacity 
@@ -124,7 +118,7 @@ const HomeScreen = ({ navigation }) => {
         data={displayedBooks}
         keyExtractor={(item) => item.id}
         renderItem={renderItem}
-        ListEmptyComponent={<Text style={{textAlign: 'center', marginTop: 20}}>Nenhum livro cadastrado no momento.</Text>}
+        ListEmptyComponent={<Text style={{textAlign: 'center', marginTop: 20}}>Nenhum livro cadastrado. Servidor conectado?</Text>}
       />
       
       <Button title="Adicionar Novo Livro" onPress={() => navigation.navigate('Cadastro')} />
@@ -239,7 +233,6 @@ const styles = StyleSheet.create({
   deleteBtn: { backgroundColor: '#ff4444', justifyContent: 'center', alignItems: 'center', paddingHorizontal: 15, borderRadius: 8, marginLeft: 10 },
   input: { backgroundColor: '#fff', padding: 10, marginBottom: 15, borderRadius: 8, borderWidth: 1, borderColor: '#ddd' },
   filterContainer: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 15, paddingVertical: 10, paddingHorizontal: 10, backgroundColor: '#fff', borderRadius: 8 },
-  emergencyBtn: { backgroundColor: '#8b0000', padding: 12, borderRadius: 8, marginBottom: 15 },
   toggleBtn: { paddingVertical: 8, paddingHorizontal: 15, borderRadius: 20, minWidth: 60, alignItems: 'center' },
   toggleOn: { backgroundColor: '#4CAF50' },
   toggleOff: { backgroundColor: '#9E9E9E' },
